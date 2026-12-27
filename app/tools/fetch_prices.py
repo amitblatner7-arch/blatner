@@ -18,11 +18,14 @@ import re
 import gzip
 import glob
 import json
+import sys
 import xml.etree.ElementTree as ET
 
 import requests
 from il_supermarket_scarper import ScarpingTask
-from il_supermarket_scarper.utils.file_types import FileTypesFilters
+# הנתיב utils.file_types נעלם בגרסה 1.0.13 והפיל את העדכון מ-15.9.2026.
+# הייבוא מ-utils קיים גם לפניה וגם אחריה.
+from il_supermarket_scarper.utils import FileTypesFilters
 
 # ניקוי כל רווח מהמפתח, לא רק בקצוות. Supabase מציג את המפתח שבור לשתי
 # שורות, וההעתקה ממנו מכניסה ירידת שורה לאמצע הערך. requests נופל על זה
@@ -122,8 +125,17 @@ def find_store(files, hints, forced_id):
     return None, None, stores
 
 
+def inside_store(tree):
+    """מזהה הסניף שכתוב בתוך קובץ המחירים, לא בשם שלו."""
+    for el in tree.iter():
+        if el.tag.lower() == "storeid":
+            return (el.text or "").strip()
+    return "לא ידוע"
+
+
 def parse_prices(files, store_id):
     prices, promos = {}, {}
+    used = []
     sid = store_id.lstrip("0") or store_id
     for p in files:
         bn = os.path.basename(p)
@@ -133,6 +145,7 @@ def parse_prices(files, store_id):
             t = open_xml(p)
             if t is None:
                 continue
+            used.append(f"{bn} | סניף בקובץ: {inside_store(t)}")
             for item in t.iter("Item"):
                 bc = txt(item, "ItemCode")
                 nm = clean_name(txt(item, "ItemName"))
@@ -152,6 +165,9 @@ def parse_prices(files, store_id):
                     for it in pr.iter("ItemCode"):
                         if it.text:
                             promos[it.text.strip()] = d
+    print("קובצי מחירים שנקראו:")
+    for u in used:
+        print(f"  {u}")
     return prices, promos
 
 
@@ -215,10 +231,17 @@ def main():
     # ONLY_CHAIN=victory → רק ויקטורי (להרצה מקומית). ריק → כל הרשתות (GitHub).
     only = os.environ.get("ONLY_CHAIN", "").strip().lower()
     chains = [only] if only in CHAINS else list(CHAINS.keys())
-    print(f"רשתות להרצה: {chains}")
+    dry = os.environ.get("DRY_RUN", "").strip().lower() == "true"
+    print(f"רשתות להרצה: {chains}" + ("  (הרצה יבשה, בלי כתיבה למסד)" if dry else ""))
+    empty = []
     for key in chains:
         prices, promos = fetch_chain(key)
-        upsert_chain(prices, promos, CHAINS[key]["col"])
+        if not prices:
+            empty.append(key)  # קודם זה הסתיים ב-"done" ואף אחד לא ידע
+        elif not dry:
+            upsert_chain(prices, promos, CHAINS[key]["col"])
+    if empty:
+        sys.exit(f"לא התקבלו מחירים עבור: {', '.join(empty)}. המחירים הקודמים נשארו.")
     print("done")
 
 
