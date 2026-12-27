@@ -2,8 +2,16 @@ name: עדכון מחירים יומי
 
 on:
   schedule:
-    - cron: '0 4 * * *'   # כל יום ב-06:00 שעון ישראל (04:00 UTC)
-  workflow_dispatch: {}    # מאפשר גם הרצה ידנית מכפתור ב-GitHub
+    - cron: '23 4 * * *'  # 06:23 בחורף, 07:23 בקיץ. לא בשעה עגולה, אז GitHub עמוס
+  workflow_dispatch:       # הרצה ידנית מכפתור ב-GitHub
+    inputs:
+      dry_run:
+        description: 'הרצה יבשה: להוריד ולבדוק בלי לכתוב למסד'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
   update-prices:
@@ -14,10 +22,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: התקנת ספריות
-        run: pip install -U il-supermarket-scraper requests
+        run: pip install il-supermarket-scraper==1.1.8 requests==2.32.5
       - name: משיכת מחירים ועדכון Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           ONLY_CHAIN: yohananof
+          DRY_RUN: ${{ inputs.dry_run || false }}
         run: python app/tools/fetch_prices.py
